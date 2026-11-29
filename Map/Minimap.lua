@@ -13,7 +13,12 @@ MM.trackerHoverQuestID=nil
 MM.trackerHoverFadeAlpha=0.30
 MM.bindRevision=1
 MM.elapsed=0
-MM.updateInterval=0.05
+-- 10 Hz is enough for minimap pins and halves the per-tick cost of the
+-- movement path (candidate loop + SetPoint churn), which now really runs on
+-- every tick while walking: the live C_Map position read replaced the frozen
+-- native read that used to early-out and skip all repositioning work.
+-- Bump back to 0.05 if stepping is ever visible at maximum zoom-in.
+MM.updateInterval=0.1
 MM.globalScale=1
 -- Keep smooth 20 Hz movement for nearby pins, but do not rescan the full
 -- prepared zone plan at that rate. A discovery pass keeps a generous ring of
