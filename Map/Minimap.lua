@@ -406,6 +406,31 @@ local function PlayerPosition(physicalMapID)
     return MM.physicalPlayerX,MM.physicalPlayerY
   end
 
+  -- ClassicAPI's C_Map.GetPlayerMapPosition converts the unit's live world
+  -- position at call time into this zone's 0..1 coordinates (same axes as the
+  -- native read: x west->east, y north->south) without depending on the World
+  -- Map UI. The native read only refreshes when the map UI itself updates, so
+  -- on OctoWoW it stays frozen while walking with the map closed and the pins
+  -- keep their last offsets, appearing to follow the player. Prefer the live
+  -- read and keep the native one as a fallback for older ClassicAPI builds.
+  local getMapPos=C_Map and C_Map.GetPlayerMapPosition
+  if getMapPos and physicalMapID then
+    local pos=getMapPos(tonumber(physicalMapID),"player")
+    local x,y
+    if pos then
+      if pos.GetXY then x,y=pos:GetXY() else x,y=pos.x,pos.y end
+      x=tonumber(x)
+      y=tonumber(y)
+    end
+    if x and y and (x~=0 or y~=0) then
+      MM.physicalPlayerX=x*100
+      MM.physicalPlayerY=y*100
+      return MM.physicalPlayerX,MM.physicalPlayerY
+    end
+    -- nil (unit outside the zone, e.g. a loading screen) or 0,0 falls through
+    -- to the native read and its existing cache/HideAll handling.
+  end
+
   local x,y=GetPlayerMapPosition("player")
   x=tonumber(x)
   y=tonumber(y)
@@ -1253,7 +1278,11 @@ function MM:Start()
   self.enabled=true
   self.globalScale=tonumber(Settings():Get("globalMiniMapScale")) or 1
 
-  local f=CreateFrame("Frame","QuestieOctoMinimapUpdater",Minimap)
+  -- Parent to UIParent, not Minimap: MinimapButtonFrame-style addons scan the
+  -- Minimap's named children and adopt them into their button bar, which
+  -- reparents this updater away and strips its OnEvent script, silently
+  -- killing the 20 Hz movement path. The pins themselves stay on Minimap.
+  local f=CreateFrame("Frame","QuestieOctoMinimapUpdater",UIParent)
   self.frame=f
 
   f:RegisterEvent("PLAYER_ENTERING_WORLD")
