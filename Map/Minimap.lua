@@ -13,7 +13,12 @@ MM.trackerHoverQuestID=nil
 MM.trackerHoverFadeAlpha=0.30
 MM.bindRevision=1
 MM.elapsed=0
-MM.updateInterval=0.05
+-- 10 Hz is enough for minimap pins and halves the per-tick cost of the
+-- movement path (candidate loop + SetPoint churn), which now really runs on
+-- every tick while walking: the live C_Map position read replaced the frozen
+-- native read that used to early-out and skip all repositioning work.
+-- Bump back to 0.05 if stepping is ever visible at maximum zoom-in.
+MM.updateInterval=0.1
 MM.globalScale=1
 -- Keep smooth 20 Hz movement for nearby pins, but do not rescan the full
 -- prepared zone plan at that rate. A discovery pass keeps a generous ring of
@@ -404,6 +409,31 @@ local function PlayerPosition(physicalMapID)
   physicalMapID=physicalMapID or CurrentMapID()
   if WorldMapBrowsingAwayFromPlayer(physicalMapID) then
     return MM.physicalPlayerX,MM.physicalPlayerY
+  end
+
+  -- ClassicAPI's C_Map.GetPlayerMapPosition converts the unit's live world
+  -- position at call time into this zone's 0..1 coordinates (same axes as the
+  -- native read: x west->east, y north->south) without depending on the World
+  -- Map UI. The native read only refreshes when the map UI itself updates, so
+  -- on OctoWoW it stays frozen while walking with the map closed and the pins
+  -- keep their last offsets, appearing to follow the player. Prefer the live
+  -- read and keep the native one as a fallback for older ClassicAPI builds.
+  local getMapPos=C_Map and C_Map.GetPlayerMapPosition
+  if getMapPos and physicalMapID then
+    local pos=getMapPos(tonumber(physicalMapID),"player")
+    local x,y
+    if pos then
+      if pos.GetXY then x,y=pos:GetXY() else x,y=pos.x,pos.y end
+      x=tonumber(x)
+      y=tonumber(y)
+    end
+    if x and y and (x~=0 or y~=0) then
+      MM.physicalPlayerX=x*100
+      MM.physicalPlayerY=y*100
+      return MM.physicalPlayerX,MM.physicalPlayerY
+    end
+    -- nil (unit outside the zone, e.g. a loading screen) or 0,0 falls through
+    -- to the native read and its existing cache/HideAll handling.
   end
 
   local x,y=GetPlayerMapPosition("player")
@@ -1253,7 +1283,11 @@ function MM:Start()
   self.enabled=true
   self.globalScale=tonumber(Settings():Get("globalMiniMapScale")) or 1
 
-  local f=CreateFrame("Frame","QuestieOctoMinimapUpdater",Minimap)
+  -- Parent to UIParent, not Minimap: MinimapButtonFrame-style addons scan the
+  -- Minimap's named children and adopt them into their button bar, which
+  -- reparents this updater away and strips its OnEvent script, silently
+  -- killing the 20 Hz movement path. The pins themselves stay on Minimap.
+  local f=CreateFrame("Frame","QuestieOctoMinimapUpdater",UIParent)
   self.frame=f
 
   f:RegisterEvent("PLAYER_ENTERING_WORLD")
